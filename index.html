@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <title>아파트 적정 가격 예측 AI</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+    <style>
+        body { font-family: 'Pretendard', sans-serif; padding: 20px; line-height: 1.6; background-color: #f4f7f6; }
+        .container { max-width: 600px; margin: auto; background: white; padding: 30px; border-radius: 15px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); }
+        h2 { color: #2c3e50; text-align: center; }
+        .input-group { margin-bottom: 15px; }
+        label { display: block; margin-bottom: 5px; font-weight: bold; }
+        input { width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 5px; box-sizing: border-box; }
+        button { width: 100%; padding: 12px; background-color: #3498db; color: white; border: none; border-radius: 5px; cursor: pointer; font-size: 16px; margin-top: 10px; }
+        button:disabled { background-color: #bdc3c7; }
+        #result { margin-top: 20px; padding: 15px; border-radius: 5px; text-align: center; font-size: 1.2em; display: none; }
+        .loading { color: #e67e22; font-weight: bold; text-align: center; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h2>아파트 적정가 예측 AI 🏠</h2>
+    <p id="status" class="loading">데이터 학습 중... 잠시만 기다려주세요.</p>
+    
+    <div class="input-group">
+        <label>전용면적 (㎡)</label>
+        <input type="number" id="area" placeholder="예: 84.9" step="0.1">
+    </div>
+    <div class="input-group">
+        <label>층수</label>
+        <input type="number" id="floor" placeholder="예: 15">
+    </div>
+    <div class="input-group">
+        <label>건축년도</label>
+        <input type="number" id="year" placeholder="예: 2015">
+    </div>
+    
+    <button id="predictBtn" disabled>가격 예측하기</button>
+    
+    <div id="result"></div>
+</div>
+
+<script>
+    // 1. 학습 데이터 (제공해주신 CSV 데이터의 일부 요약본)
+    // [전용면적, 층, 건축년도]
+    const rawData = [
+        [130.0652, 11, 2010, 68000], [59.92, 29, 2016, 79000], [84.3088, 15, 2019, 93000],
+        [84.79, 5, 2006, 44000], [84.88, 15, 2006, 45500], [156.72, 56, 2016, 150000],
+        [71.28, 6, 1994, 39000], [99.69, 1, 1995, 30800], [50.16, 2, 1994, 30500],
+        [37.35, 12, 1995, 15000], [59.76, 13, 1994, 32500], [134.97, 12, 1995, 38000],
+        [84.3316, 1, 2002, 32500], [84.4423, 4, 2019, 127000], [59.99, 13, 1992, 40000],
+        [84.9938, 27, 2022, 72900], [59.76, 8, 1998, 27900], [59.83, 8, 2006, 31900],
+        [59.91, 9, 1994, 41500], [49.77, 12, 1995, 19500], [84.3088, 11, 2019, 86000],
+        [59.92, 34, 2016, 75500]
+    ];
+
+    let model;
+    
+    // 데이터 정규화를 위한 값
+    const minMax = {
+        area: { min: 37, max: 156 },
+        floor: { min: 1, max: 56 },
+        year: { min: 1992, max: 2022 },
+        price: { min: 15000, max: 150000 }
+    };
+
+    async function train() {
+        // 텐서 변환 및 정규화
+        const inputs = rawData.map(d => [
+            (d[0] - minMax.area.min) / (minMax.area.max - minMax.area.min),
+            (d[1] - minMax.floor.min) / (minMax.floor.max - minMax.floor.min),
+            (d[2] - minMax.year.min) / (minMax.year.max - minMax.year.min)
+        ]);
+        const outputs = rawData.map(d => (d[3] - minMax.price.min) / (minMax.price.max - minMax.price.min));
+
+        const xs = tf.tensor2d(inputs);
+        const ys = tf.tensor2d(outputs, [outputs.length, 1]);
+
+        // 모델 구조 생성
+        model = tf.sequential();
+        model.add(tf.layers.dense({units: 8, inputShape: [3], activation: 'relu'}));
+        model.add(tf.layers.dense({units: 4, activation: 'relu'}));
+        model.add(tf.layers.dense({units: 1}));
+
+        model.compile({optimizer: tf.train.adam(), loss: 'meanSquaredError'});
+
+        // 학습 시작
+        await model.fit(xs, ys, {epochs: 500});
+        
+        document.getElementById('status').innerText = "학습 완료! 데이터를 입력하세요.";
+        document.getElementById('status').style.color = "#27ae60";
+        document.getElementById('predictBtn').disabled = false;
+    }
+
+    async function predict() {
+        const area = parseFloat(document.getElementById('area').value);
+        const floor = parseInt(document.getElementById('floor').value);
+        const year = parseInt(document.getElementById('year').value);
+
+        if(!area || !floor || !year) {
+            alert("모든 정보를 입력해주세요!");
+            return;
+        }
+
+        // 입력값 정규화
+        const inputNorm = [
+            (area - minMax.area.min) / (minMax.area.max - minMax.area.min),
+            (floor - minMax.floor.min) / (minMax.floor.max - minMax.floor.min),
+            (year - minMax.year.min) / (minMax.year.max - minMax.year.min)
+        ];
+
+        const prediction = model.predict(tf.tensor2d([inputNorm]));
+        const resultNorm = prediction.dataSync()[0];
+        
+        // 정규화 해제 (원래 금액으로 복구)
+        const finalPrice = Math.round(resultNorm * (minMax.price.max - minMax.price.min) + minMax.price.min);
+        
+        const resultDiv = document.getElementById('result');
+        resultDiv.style.display = "block";
+        resultDiv.style.backgroundColor = "#e8f4fd";
+        resultDiv.innerHTML = `예측 적정가: <strong>${finalPrice.toLocaleString()}</strong> 만원`;
+    }
+
+    document.getElementById('predictBtn').addEventListener('click', predict);
+    train();
+</script>
+
+</body>
+</html>
